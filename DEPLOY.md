@@ -317,6 +317,9 @@ gh repo create mathlibrary --private --source . --remote origin --push
 > `.gitignore` exclut `deploy/.env`, `sync/sync_config.json`, `*.db`,
 > `RENDER-SECRETS.txt` et les binaires de `tools/`.
 
+`.dockerignore` exclut aussi `tools/`, `app/`, `sync/` et `tests/` de l'image
+de production pour accélérer le build.
+
 ### 11.4 Déploiement Render
 
 1. <https://render.com> → **Get Started** → connexion **GitHub**.
