@@ -1,0 +1,55 @@
+# Render Blueprint - free plan (0 $/month).
+#
+# The free web instance has no persistent disk, so PDFs go to a private
+# Cloudflare R2 bucket (10 GB free) and metadata to an external PostgreSQL
+# database with a free tier that does not expire (Neon or Supabase).
+#
+# Create the database and bucket first (see DEPLOY.md, section 11), then
+# deploy this blueprint and fill the "sync: false" variables when prompted.
+services:
+  - type: web
+    name: mathlibrary
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./deploy/Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: ENV
+        value: production
+      - key: BEHIND_PROXY
+        value: "1"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SYNC_TOKEN
+        generateValue: true
+
+      # Generated with: py -3 -m cloud.manage hash-password
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+
+      # PostgreSQL URL from Neon / Supabase (sslmode=require).
+      - key: DATABASE_URL
+        sync: false
+
+      # Private Cloudflare R2 bucket (S3-compatible).
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PREFIX
+        value: mathlibrary
+
+      - key: MAX_UPLOAD_MB
+        value: "60"

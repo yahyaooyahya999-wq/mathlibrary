@@ -1,0 +1,148 @@
+﻿<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MathLibrary - Tronc Commun Scientifique</title>
+  <meta name="description" content="Bibliothèque pédagogique en ligne pour le Tronc Commun Scientifique marocain : cours, exercices, séries, contrôles et corrections en PDF.">
+  <!-- Fonts: uses local/system fonts for full offline support -->
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/cloud.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="brand" onclick="navigate('#/')" role="button" tabindex="0">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+            <path d="M8 7h6M8 10h4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">MathLibrary</div>
+          <div class="brand-sub">Tronc Commun Scientifique</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Navigation principale">
+        <div class="nav-section-label">Navigation</div>
+        <a class="nav-item" href="#/" data-route="home">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></span>
+          <span>Accueil</span>
+        </a>
+        <a class="nav-item" href="#/admin" data-route="admin">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v3M12 18v3M4.2 7.2l2.1 1.2M17.7 15.6l2.1 1.2M3 12h3M18 12h3M4.2 16.8l2.1-1.2M17.7 8.4l2.1-1.2"/><circle cx="12" cy="12" r="3.5"/></svg></span>
+          <span>Administration</span>
+        </a>
+
+        <div class="nav-section-label">Matières</div>
+        <a class="nav-item" href="#/subject/Mathematics" data-route="subject-Mathematics">
+          <span class="nav-icon subject-dot dot-math" aria-hidden="true"></span>
+          <span>Mathématiques</span>
+          <span class="nav-count" id="nav-count-Mathematics"></span>
+        </a>
+        <a class="nav-item" href="#/subject/Physics-Chemistry" data-route="subject-Physics-Chemistry">
+          <span class="nav-icon subject-dot dot-pc" aria-hidden="true"></span>
+          <span>Physique-Chimie</span>
+          <span class="nav-count" id="nav-count-Physics-Chemistry"></span>
+        </a>
+        <a class="nav-item" href="#/subject/SVT" data-route="subject-SVT">
+          <span class="nav-icon subject-dot dot-svt" aria-hidden="true"></span>
+          <span>SVT</span>
+          <span class="nav-count" id="nav-count-SVT"></span>
+        </a>
+        <a class="nav-item" href="#/subject/Informatique" data-route="subject-Informatique">
+          <span class="nav-icon subject-dot dot-info" aria-hidden="true"></span>
+          <span>Informatique</span>
+          <span class="nav-count" id="nav-count-Informatique"></span>
+        </a>
+        <a class="nav-item" href="#/subject/%C3%89ducation%20Islamique" data-route="subject-Éducation Islamique">
+          <span class="nav-icon subject-dot dot-islamique" aria-hidden="true"></span>
+          <span>Éducation Islamique</span>
+          <span class="nav-count" id="nav-count-Éducation Islamique"></span>
+        </a>
+        <a class="nav-item" href="#/subject/Histoire" data-route="subject-Histoire">
+          <span class="nav-icon subject-dot dot-histoire" aria-hidden="true"></span>
+          <span>Histoire</span>
+          <span class="nav-count" id="nav-count-Histoire"></span>
+        </a>
+        <a class="nav-item" href="#/subject/Fran%C3%A7ais" data-route="subject-Français">
+          <span class="nav-icon subject-dot dot-francais" aria-hidden="true"></span>
+          <span>Français</span>
+          <span class="nav-count" id="nav-count-Français"></span>
+        </a>
+        <a class="nav-item" href="#/subject/English" data-route="subject-English">
+          <span class="nav-icon subject-dot dot-english" aria-hidden="true"></span>
+          <span>English</span>
+          <span class="nav-count" id="nav-count-English"></span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-secondary btn-block" id="openFolderBtn" type="button" title="Ouvrir le dossier MathLibrary dans l'Explorateur Windows">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="vertical-align:-2px"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/></svg>
+          <span>Ouvrir MathLibrary</span>
+        </button>
+        <div class="sidebar-note" id="sidebarNote">Bibliothèque locale · Hors ligne</div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Ouvrir le menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <div class="topbar-search">
+          <div class="search-input-wrap">
+            <span class="search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </span>
+            <input id="globalSearch" class="search-input" type="search" placeholder="Rechercher un chapitre, un cours, une série..." autocomplete="off" spellcheck="false">
+            <kbd class="search-kbd" id="searchKbd">Ctrl K</kbd>
+          </div>
+          <div class="search-results" id="searchResults" aria-live="polite"></div>
+        </div>
+        <div class="topbar-actions">
+          <div class="sync-pill" id="syncPill" title="État de synchronisation">
+            <span class="sync-dot" id="syncDot"></span>
+            <span id="syncText">Synchronisé</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="content" id="mainContent">
+        <!-- Rendered by JS -->
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <p>Chargement de MathLibrary...</p>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <span id="footerText">MathLibrary · Plateforme locale pour le Tronc Commun Scientifique</span>
+        <span class="footer-muted" id="footerRoot"></span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modalOverlay" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalTitle">Modifier le document</h3>
+        <button class="icon-btn" id="modalClose" type="button" aria-label="Fermer">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer" id="modalFooter"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/static/vendor/pdfjs/pdf.min.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
+

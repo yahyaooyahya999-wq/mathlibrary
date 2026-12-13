@@ -1,0 +1,30 @@
+# Automatic HTTPS via Let's Encrypt.
+# DOMAIN and ACME_EMAIL come from deploy/.env (docker compose environment).
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Security headers are already set by Flask; hide the Caddy version.
+	header {
+		-Server
+	}
+
+	# Allow large PDF uploads from the sync agent.
+	request_body {
+		max_size 80MB
+	}
+
+	reverse_proxy web:8000 {
+		health_uri /api/health
+		health_interval 30s
+	}
+
+	log {
+		output stderr
+		format console
+	}
+}

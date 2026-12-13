@@ -1,0 +1,48 @@
+
+/* ============================================
+   Cloud administration / login
+   ============================================ */
+.btn-danger { background: #fff; color: #b74b4b; border-color: #f0d4d4; }
+.btn-danger:hover { background: #fdf1f1; border-color: #e5bcbc; }
+
+.login-layout { display: flex; justify-content: center; padding: 8px 0 40px; }
+.login-card { width: 100%; max-width: 430px; padding: 30px 28px 26px; }
+.login-icon {
+  width: 48px; height: 48px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center;
+  background: #ebf2fd; color: #3566c0; margin-bottom: 18px;
+}
+.login-title { font-family: var(--font-serif); font-size: 24px; color: var(--ink); margin-bottom: 8px; }
+.login-hint { font-size: 14px; color: var(--ink-muted); line-height: 1.6; margin-bottom: 18px; }
+.login-error {
+  background: #fdeeee; border: 1px solid #f3d3d3; color: #b44848;
+  border-radius: 9px; padding: 10px 12px; font-size: 13px; margin-bottom: 16px;
+}
+.login-note { font-size: 12px; color: var(--ink-faint); margin-top: 16px; line-height: 1.55; }
+
+.sync-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line-light);
+  border-top: 1px solid var(--line-light);
+}
+.sync-item {
+  background: #fff; padding: 13px 18px; min-width: 0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.sync-item.wide { grid-column: span 3; }
+.sync-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
+.sync-value { font-size: 13.5px; color: var(--ink); word-break: break-word; }
+.sync-value.err-text { color: #c45454; }
+.warn-bar { background: #fdf9ee; border-color: #f0e2bd; color: #7a5a18; }
+.warn-bar code { background: #f6edd7; }
+
+@media (max-width: 860px) {
+  .sync-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-item.wide { grid-column: span 2; }
+}
+@media (max-width: 620px) {
+  .sync-grid { grid-template-columns: 1fr; }
+  .sync-item.wide { grid-column: auto; }
+}
