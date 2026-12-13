@@ -17,6 +17,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     Integer,
+    LargeBinary,
     String,
     Text,
     create_engine,
@@ -60,6 +61,28 @@ class Document(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, index=True, nullable=False
     )
+
+
+class PdfObject(Base):
+    """A stored PDF when STORAGE_BACKEND=db (no object-storage account).
+
+    Only the metadata lives here; the bytes are split into 1 MiB rows in
+    ``pdf_chunks`` so a Range request only reads the chunks it needs.
+    """
+
+    __tablename__ = "pdf_objects"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    size: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class PdfChunk(Base):
+    __tablename__ = "pdf_chunks"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    idx: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
 class Setting(Base):

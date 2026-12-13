@@ -129,8 +129,8 @@ class Settings:
                 problems.append("STORAGE_BACKEND=s3 requires S3_BUCKET.")
             if not (self.s3_access_key and self.s3_secret_key):
                 problems.append("STORAGE_BACKEND=s3 requires S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.")
-        elif self.storage_backend != "local":
-            problems.append("STORAGE_BACKEND must be 'local' or 's3'.")
+        elif self.storage_backend not in ("local", "db"):
+            problems.append("STORAGE_BACKEND must be 'local', 'db' or 's3'.")
         if self.is_production and not self.public_url.startswith("https://"):
             problems.append("PUBLIC_URL must use https:// in production.")
         return problems

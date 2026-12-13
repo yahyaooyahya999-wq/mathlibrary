@@ -1,11 +1,12 @@
 # Render Blueprint - free plan (0 $/month).
 #
-# The free web instance has no persistent disk, so PDFs go to a private
-# Cloudflare R2 bucket (10 GB free) and metadata to an external PostgreSQL
-# database with a free tier that does not expire (Neon or Supabase).
-#
-# Create the database and bucket first (see DEPLOY.md, section 11), then
-# deploy this blueprint and fill the "sync: false" variables when prompted.
+# Two ways to store the PDF files on the free plan (no persistent disk):
+#   * STORAGE_BACKEND=db  -> bytes stored in PostgreSQL (no extra account,
+#     no credit card; limited by the database storage quota, e.g. 1 GB on
+#     Neon Free). This is the default here so the site can go live with
+#     only two free accounts: Render + Neon.
+#   * STORAGE_BACKEND=s3  -> private Cloudflare R2 / Backblaze B2 bucket
+#     (10 GB free, better for a growing library). Fill the S3_* variables.
 services:
   - type: web
     name: mathlibrary
@@ -14,7 +15,7 @@ services:
     dockerContext: .
     dockerfilePath: ./deploy/Dockerfile
     healthCheckPath: /api/health
-    autoDeploy: false
+    autoDeploy: true
     envVars:
       - key: ENV
         value: production
@@ -35,9 +36,10 @@ services:
       - key: DATABASE_URL
         sync: false
 
-      # Private Cloudflare R2 bucket (S3-compatible).
+      # "db" = PDFs in PostgreSQL (free, nothing else to create).
+      # "s3" = private Cloudflare R2 / Backblaze B2 bucket (10 GB free).
       - key: STORAGE_BACKEND
-        value: s3
+        value: db
       - key: S3_BUCKET
         sync: false
       - key: S3_ENDPOINT

@@ -205,9 +205,132 @@ class S3Storage:
         return total
 
 
+class DbStorage:
+    """PDF bytes stored in the SQL database (chunked rows).
+
+    Useful on free hosting without a persistent disk and without a third-party
+    object-storage account: the only external service is the database. Reads
+    are chunk-based, so HTTP Range requests only touch the needed 1 MiB rows.
+    """
+
+    backend = "db"
+    CHUNK = 1024 * 1024
+
+    def __init__(self, _settings=None):
+        from . import db as dbmod
+
+        self._db = dbmod
+
+    def _session(self):
+        if self._db.SessionLocal is None:
+            raise StorageError("Database is not initialised")
+        return self._db.SessionLocal()
+
+    def exists(self, key: str) -> bool:
+        return self.size(key) is not None
+
+    def size(self, key: str):
+        from sqlalchemy import select
+
+        key = safe_key(key)
+        session = self._session()
+        try:
+            row = session.get(self._db.PdfObject, key)
+            return int(row.size) if row else None
+        finally:
+            session.close()
+
+    def save_stream(self, fileobj: BinaryIO, key: str) -> int:
+        from sqlalchemy import delete
+
+        key = safe_key(key)
+        existing = self.size(key)
+        if existing is not None:
+            return existing
+
+        session = self._session()
+        total = 0
+        idx = 0
+        try:
+            # A failed upload leaves no half object: the metadata row is only
+            # written once every chunk is stored (same transaction).
+            while True:
+                chunk = fileobj.read(self.CHUNK)
+                if not chunk:
+                    break
+                session.add(self._db.PdfChunk(key=key, idx=idx, data=chunk))
+                total += len(chunk)
+                idx += 1
+                session.flush()
+            session.add(self._db.PdfObject(key=key, size=total))
+            session.commit()
+        except Exception:
+            session.rollback()
+            session.execute(delete(self._db.PdfChunk).where(self._db.PdfChunk.key == key))
+            session.commit()
+            raise
+        finally:
+            session.close()
+        return total
+
+    def open_range(self, key: str, start: int, end: int) -> Iterator[bytes]:
+        key = safe_key(key)
+        chunk = self.CHUNK
+
+        def iterator():
+            from sqlalchemy import select
+
+            first = start // chunk
+            last = end // chunk
+            session = self._session()
+            try:
+                for idx in range(first, last + 1):
+                    row = session.execute(
+                        select(self._db.PdfChunk.data).where(
+                            self._db.PdfChunk.key == key, self._db.PdfChunk.idx == idx
+                        )
+                    ).scalar()
+                    if row is None:
+                        break
+                    data = bytes(row)
+                    base = idx * chunk
+                    lo = max(start - base, 0)
+                    hi = min(end - base + 1, len(data))
+                    if hi > lo:
+                        yield data[lo:hi]
+            finally:
+                session.close()
+
+        return iterator()
+
+    def delete(self, key: str) -> None:
+        from sqlalchemy import delete
+
+        key = safe_key(key)
+        session = self._session()
+        try:
+            session.execute(delete(self._db.PdfChunk).where(self._db.PdfChunk.key == key))
+            session.execute(delete(self._db.PdfObject).where(self._db.PdfObject.key == key))
+            session.commit()
+        finally:
+            session.close()
+
+    def usage_bytes(self) -> int:
+        from sqlalchemy import func, select
+
+        session = self._session()
+        try:
+            total = session.execute(select(func.coalesce(func.sum(self._db.PdfObject.size), 0))).scalar()
+            return int(total or 0)
+        finally:
+            session.close()
+
+
 def build_storage(settings):
     if settings.storage_backend == "s3":
         return S3Storage(settings)
+    if settings.storage_backend == "db":
+        return DbStorage(settings)
     return LocalStorage(settings.storage_dir)
 
 
