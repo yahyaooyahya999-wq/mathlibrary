@@ -30,7 +30,9 @@ ENV STORAGE_DIR=/data/pdfs \
 
 EXPOSE 8000
 
+# Bind $PORT when the platform provides one (Render, Railway, Fly.io...);
+# fall back to 8000 for local Docker Compose runs.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
+    CMD sh -c "python -c \"import os,urllib.request,sys; p=os.environ.get('PORT','8000'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{p}/api/health', timeout=4).status == 200 else 1)\""
 
-CMD ["sh", "-c", "exec gunicorn --workers ${WEB_CONCURRENCY:-3} --threads 4 --worker-class gthread --timeout 120 --graceful-timeout 30 --access-logfile - --bind 0.0.0.0:8000 cloud.wsgi:app"]
+CMD ["sh", "-c", "exec gunicorn --workers ${WEB_CONCURRENCY:-3} --threads 4 --worker-class gthread --timeout 120 --graceful-timeout 30 --access-logfile - --bind 0.0.0.0:${PORT:-8000} cloud.wsgi:app"]
