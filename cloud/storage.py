@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-_KEY_RE = re.compile(r"^pdfs/[a-f0-9]{64}\.pdf$")
+_KEY_RE = re.compile(r"^(?:pdfs/[a-f0-9]{64}\.pdf|docx/[a-f0-9]{64}\.docx)$")
 CHUNK = 64 * 1024
 
 
@@ -165,11 +165,15 @@ class S3Storage:
         if existing is not None:
             return existing
         position = fileobj.tell() if hasattr(fileobj, "tell") else 0
+        content_type = (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            if key.startswith("docx/") else "application/pdf"
+        )
         self.client.upload_fileobj(
             fileobj,
             self.bucket,
             self._key(key),
-            ExtraArgs={"ContentType": "application/pdf"},
+            ExtraArgs={"ContentType": content_type},
         )
         fileobj.seek(position)
         return int(self.size(key) or 0)

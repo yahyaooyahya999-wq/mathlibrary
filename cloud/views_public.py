@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import format_datetime
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import func, or_, select
@@ -292,9 +293,23 @@ def doc_file(doc_id: int):
     if total is None:
         return jsonify(ok=False, error="Fichier indisponible. Il sera resynchronisé."), 404
 
+    # A replaced DOCX generates a new content hash, so both the ETag and the
+    # versioned URL change. Revalidate on every request to guarantee that no
+    # browser/proxy can keep serving an older lesson from its cache.
     etag = f'"{doc.sha256}"'
+    revalidate = "no-cache, max-age=0, must-revalidate"
+    updated = doc.updated_at
+    if updated is not None:
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        last_modified = format_datetime(updated, usegmt=True)
+    else:
+        last_modified = None
     if request.headers.get("If-None-Match") == etag and not request.headers.get("Range"):
-        return Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=3600"})
+        headers = {"ETag": etag, "Cache-Control": revalidate}
+        if last_modified:
+            headers["Last-Modified"] = last_modified
+        return Response(status=304, headers=headers)
 
     download = (request.args.get("download") or "").lower() in ("1", "true", "yes")
     common_headers = {
@@ -302,9 +317,11 @@ def doc_file(doc_id: int):
         "Accept-Ranges": "bytes",
         "Content-Disposition": _content_disposition(doc.filename or "document.pdf", inline=not download),
         "ETag": etag,
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": revalidate,
         "X-Content-Type-Options": "nosniff",
     }
+    if last_modified:
+        common_headers["Last-Modified"] = last_modified
 
     if total == 0:
         return Response(b"", status=200, headers=common_headers)

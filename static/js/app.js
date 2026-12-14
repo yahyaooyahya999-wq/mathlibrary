@@ -184,8 +184,13 @@
   window.appCopy = copyText;
 
   async function api(url, options = {}) {
+    const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const res = await fetch(url, {
-      headers: { 'Accept': 'application/json', ...(options.body ? {'Content-Type': 'application/json'} : {}), ...(options.headers || {}) },
+      headers: {
+        'Accept': 'application/json',
+        ...(!isForm && options.body ? {'Content-Type': 'application/json'} : {}),
+        ...(options.headers || {}),
+      },
       ...options,
     });
     const text = await res.text();
@@ -202,6 +207,15 @@
 
   function isCloud() {
     return !!(state.config && state.config.mode === 'cloud');
+  }
+
+  // The content hash is part of the URL so a regenerated PDF is never served
+  // from a stale browser/proxy cache after a DOCX replacement.
+  function pdfUrl(doc, download = false) {
+    const params = [];
+    if (download) params.push('download=1');
+    if (doc && doc.sha256) params.push('v=' + encodeURIComponent(String(doc.sha256).slice(0, 16)));
+    return `/api/doc/${encodeURIComponent(doc.id)}/file${params.length ? '?' + params.join('&') : ''}`;
   }
 
   function fmtBytes(n) {
@@ -304,7 +318,7 @@
         </div>
         <div class="doc-actions">
           <a class="btn btn-sm btn-primary" href="#/doc/${encodeURIComponent(doc.id)}">Ouvrir</a>
-          <a class="btn btn-sm btn-secondary" href="/api/doc/${encodeURIComponent(doc.id)}/file?download=1" title="Télécharger le PDF">Télécharger</a>
+          <a class="btn btn-sm btn-secondary" href="${esc(pdfUrl(doc, true))}" title="Télécharger le PDF">Télécharger</a>
         </div>
       </div>
     `;
@@ -732,8 +746,8 @@
     setActiveNav('subject-' + doc.subject);
     saveRecentChapter(doc.subject, doc.chapter);
 
-    const fileUrl = `/api/doc/${encodeURIComponent(doc.id)}/file`;
-    const downloadUrl = `/api/doc/${encodeURIComponent(doc.id)}/file?download=1`;
+    const fileUrl = pdfUrl(doc, false);
+    const downloadUrl = pdfUrl(doc, true);
 
     main.innerHTML = `
       ${pageHeader({
@@ -1014,6 +1028,117 @@
   }
   window.appDeleteDoc = deleteCloudDoc;
 
+  // ---------------------------
+  // DOCX -> PDF publishing (admin)
+  // ---------------------------
+  const DOCX_STATE_LABELS = {
+    queued: 'En attente', running: 'Conversion...', done: 'Publié', error: 'Erreur',
+  };
+  const DOCX_STATE_BADGES = {
+    queued: 'badge-warn', running: 'badge-warn', done: 'badge-green', error: 'badge-rose',
+  };
+  let docxPollTimer = null;
+
+  function docxJobHtml(job) {
+    const state = job.state || '';
+    const error = job.error ? `<span class="err-text">${esc(job.error)}</span>` : '';
+    const retry = state === 'error'
+      ? `<button class="btn btn-sm btn-secondary" onclick="window.appDocxRetry('${esc(job.id)}')">Réessayer</button>` : '';
+    const link = job.doc_id && state === 'done'
+      ? `<a class="btn btn-sm btn-secondary" href="#/doc/${Number(job.doc_id)}">Voir le PDF</a>` : '';
+    const master = job.doc_id && state === 'done'
+      ? `<a class="btn btn-sm btn-secondary" href="/api/admin/doc/${Number(job.doc_id)}/docx">DOCX source</a>` : '';
+    return `
+      <div class="log-item">
+        <span class="log-time">${esc((job.updated_at || '').replace('T', ' ').slice(0, 16))}</span>
+        <span class="badge ${esc(DOCX_STATE_BADGES[state] || '')}">${esc(DOCX_STATE_LABELS[state] || state || 'Inconnu')}</span>
+        <span class="log-msg"><strong>${esc(job.title || job.filename || 'DOCX')}</strong> — ${esc(job.step || '')}${error}</span>
+        <span class="cell-actions">${link}${master}${retry}</span>
+      </div>
+    `;
+  }
+
+  function renderDocxJobs(jobs) {
+    const host = document.getElementById('docxJobsList');
+    if (!host) return;
+    const list = jobs || [];
+    host.innerHTML = list.length
+      ? list.map(docxJobHtml).join('')
+      : `<div class="table-empty">Aucune conversion DOCX pour le moment.</div>`;
+    if (docxPollTimer) { clearTimeout(docxPollTimer); docxPollTimer = null; }
+    if (list.some(j => j.state === 'queued' || j.state === 'running')) {
+      docxPollTimer = setTimeout(async () => {
+        try {
+          const data = await api('/api/admin/docx/jobs');
+          renderDocxJobs(data.items || []);
+        } catch (e) { /* session expirée : le prochain rechargement corrigera */ }
+      }, 2500);
+    }
+  }
+
+  window.appDocxModeChanged = function () {
+    const docId = document.getElementById('docxDocId');
+    const fields = document.getElementById('docxNewFields');
+    if (fields) fields.style.display = docId && docId.value ? 'none' : '';
+  };
+
+  window.appDocxSelect = function (docId) {
+    const select = document.getElementById('docxDocId');
+    if (!select) return;
+    select.value = String(Number(docId));
+    window.appDocxModeChanged();
+    document.getElementById('docxUploadCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  window.appDocxRetry = async function (jobId) {
+    try {
+      await api(`/api/admin/docx/job/${encodeURIComponent(jobId)}/retry`, {
+        method: 'POST', body: '{}',
+      });
+      toast('Nouvelle tentative lancée.', 'success');
+      await renderCloudAdmin();
+    } catch (e) {
+      toast(e.message || 'Réessai impossible.', 'error');
+    }
+  };
+
+  window.appDocxUpload = async function (event) {
+    event.preventDefault();
+    const fileInput = document.getElementById('docxFile');
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    const status = document.getElementById('docxUploadStatus');
+    const btn = document.getElementById('docxUploadBtn');
+    if (!file) { toast('Choisissez un fichier .docx.', 'warn'); return; }
+    const body = new FormData();
+    body.append('file', file);
+    const docId = document.getElementById('docxDocId');
+    if (docId && docId.value) {
+      body.append('doc_id', docId.value);
+    } else {
+      const map = { docxSubject: 'subject', docxCategory: 'category', docxChapter: 'chapter', docxTitle: 'title' };
+      Object.keys(map).forEach((id) => {
+        const field = document.getElementById(id);
+        if (field && field.value.trim()) body.append(map[id], field.value.trim());
+      });
+    }
+    if (btn) { btn.disabled = true; btn.textContent = 'Envoi...'; }
+    if (status) status.textContent = 'DOCX envoyé, conversion en cours...';
+    try {
+      await api('/api/admin/docx/upload', { method: 'POST', body });
+      toast('DOCX reçu. Le PDF sera publié automatiquement.', 'success');
+      await renderCloudAdmin();
+    } catch (e) {
+      if (e.status === 401) {
+        renderCloudLogin(document.getElementById('mainContent'), 'Session expirée, reconnectez-vous.');
+        return;
+      }
+      if (status) status.textContent = e.message || 'Échec de l\'envoi.';
+      toast(e.message || 'Échec de l\'envoi.', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Envoyer et convertir'; }
+    }
+  };
+
   async function renderCloudAdmin() {
     const main = document.getElementById('mainContent');
     main.innerHTML = loadingBlock('Vérification de la session...');
@@ -1069,6 +1194,7 @@
         <td class="cell-actions">
           <a class="btn btn-sm btn-secondary" href="#/doc/${encodeURIComponent(doc.id)}">Voir</a>
           <button class="btn btn-sm btn-secondary" onclick="window.appEditDoc(${Number(doc.id)})">Modifier</button>
+          <button class="btn btn-sm btn-secondary" onclick="window.appDocxSelect(${Number(doc.id)})" title="Remplacer avec un DOCX">DOCX</button>
           <button class="btn btn-sm btn-danger" onclick="window.appDeleteDoc(${Number(doc.id)})">Retirer</button>
         </td>
       </tr>
@@ -1149,6 +1275,78 @@
         </div>
       </div>
 
+      <div class="card" id="docxUploadCard" style="margin-bottom:20px;">
+        <div class="category-block-header">
+          <div class="category-block-title">
+            <span class="category-block-icon cat-series" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h4"/></svg>
+            </span>
+            <span>Publier une leçon depuis un DOCX</span>
+          </div>
+          <span class="count-pill">Source unique</span>
+        </div>
+        <div style="padding:16px;">
+          <p class="cell-muted" style="margin-top:0;">
+            Déposez le fichier Word : il est conservé sur le serveur comme source, converti en PDF,
+            puis la nouvelle version remplace l'ancienne automatiquement. Aucun export PDF manuel.
+          </p>
+          <form id="docxUploadForm" onsubmit="window.appDocxUpload(event)">
+            <div class="sync-grid">
+              <div class="sync-item wide">
+                <label class="form-label" for="docxDocId">Leçon existante à remplacer (facultatif)</label>
+                <select class="form-input" id="docxDocId" onchange="window.appDocxModeChanged()">
+                  <option value="">— Nouvelle leçon —</option>
+                  ${docs.map(d => `<option value="${Number(d.id)}">${esc(d.title || d.filename)} — ${esc(subjectLabel(d.subject))} / ${esc(d.chapter)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sync-item wide" id="docxNewFields">
+                <div class="sync-grid">
+                  <div class="sync-item">
+                    <label class="form-label" for="docxSubject">Matière</label>
+                    <select class="form-input" id="docxSubject">
+                      ${(state.config?.subjects || []).map(s => `<option value="${esc(s)}">${esc(subjectLabel(s))}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="sync-item">
+                    <label class="form-label" for="docxCategory">Catégorie</label>
+                    <select class="form-input" id="docxCategory">
+                      ${(state.config?.categories || []).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="sync-item wide">
+                    <label class="form-label" for="docxChapter">Chapitre</label>
+                    <input class="form-input" id="docxChapter" type="text" placeholder="Ex. Polynômes" maxlength="200">
+                  </div>
+                  <div class="sync-item wide">
+                    <label class="form-label" for="docxTitle">Titre (facultatif)</label>
+                    <input class="form-input" id="docxTitle" type="text" placeholder="Titre du cours" maxlength="300">
+                  </div>
+                </div>
+              </div>
+              <div class="sync-item wide">
+                <label class="form-label" for="docxFile">Fichier DOCX</label>
+                <input class="form-input" id="docxFile" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+              </div>
+            </div>
+            <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <button class="btn btn-primary" type="submit" id="docxUploadBtn">Envoyer et convertir</button>
+              <span class="cell-muted" id="docxUploadStatus"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px;">
+        <div class="category-block-header">
+          <div class="category-block-title">
+            <span class="sync-dot ${(data.docx_jobs || []).some(j => j.state === 'error') ? 'err' : 'ok'}" aria-hidden="true"></span>
+            <span>Conversions DOCX</span>
+            <span class="count-pill">${(data.docx_jobs || []).length}</span>
+          </div>
+        </div>
+        <div class="log-list" id="docxJobsList"></div>
+      </div>
+
       <div class="admin-grid">
         <div class="card">
           <div class="category-block-header">
@@ -1187,6 +1385,7 @@
         <span>Gestion des fichiers : <code>MathLibrary / Matière / Catégorie / Chapitre / fichier.pdf</code>. Toute modification sur le PC est publiée ou retirée automatiquement.</span>
       </div>
     `;
+    renderDocxJobs(data.docx_jobs || []);
   }
 
   async function renderAdmin() {

@@ -25,12 +25,26 @@ Documents\MathLibrary\<Matière>\<Catégorie>\<Chapitre>\<fichier>.pdf
 - Le PC n'est jamais exposé : il se connecte vers le serveur, jamais l'inverse.
   Le site reste en ligne même PC éteint.
 
+### Cours DOCX : source unique
+
+Depuis `/#/admin`, la section **Publier une leçon depuis un DOCX** permet de
+déposer un fichier `.docx` (nouvelle leçon ou remplacement d'une leçon
+existante). Le fichier Word est conservé sur le serveur comme source, puis un
+PDF est généré automatiquement en arrière-plan et publié à la place de la
+version précédente — sans export ni envoi manuel de PDF. La leçon garde le même
+identifiant et le même lien public ; les URLs sont versionnées par empreinte du
+PDF et le serveur impose une revalidation, donc aucun cache ne peut afficher une
+ancienne version. En cas d'échec, l'erreur est affichée dans l'administration,
+un bouton **Réessayer** relance la conversion depuis la source, et l'ancien PDF
+reste publié. Le DOCX source peut être téléchargé depuis la liste des
+conversions.
+
 ## Structure
 
 | Dossier | Rôle |
 |---|---|
 | `app/` | Serveur local (bibliothèque, veille, administration) |
-| `cloud/` | Site public Flask : API publique, auth admin, API de synchronisation, stockage local ou S3, PostgreSQL/SQLite |
+| `cloud/` | Site public Flask : API publique, auth admin, API de synchronisation, conversion DOCX→PDF, stockage local/DB/S3, PostgreSQL/SQLite |
 | `sync/` | Agent Windows de synchronisation (watchdog + file de reprise) |
 | `shared/curriculum.py` | Source unique des matières/catégories et règles de classement |
 | `static/` | Interface web (SPA + PDF.js), partagée par les deux modes |
