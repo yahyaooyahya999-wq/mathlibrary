@@ -1,5 +1,31 @@
 # Déploiement public de MathLibrary
 
+## Déploiement actuel (Railway — sans carte bancaire)
+
+Le site est publié sur :
+
+**https://mathlibrary-web-production.up.railway.app**
+
+- Offre Railway Free/Trial utilisée, sans carte bancaire.
+- Variables d'environnement dans le projet Railway `mathlibrary` (service
+  `mathlibrary-web`) : `ENV`, `PUBLIC_URL`, `BEHIND_PROXY`, `WEB_CONCURRENCY`,
+  `SECRET_KEY`, `SYNC_TOKEN`, `ADMIN_PASSWORD_HASH`, `DATABASE_URL` (Neon),
+  `STORAGE_BACKEND=db`, `MAX_UPLOAD_MB`.
+- Les PDF et les DOCX sources sont stockés dans PostgreSQL/Neon, pas sur le PC.
+- Administration : `https://mathlibrary-web-production.up.railway.app/#/admin`.
+- L'agent Windows lit `sync/sync_config.json` (api_base = URL ci-dessus) et
+  publie les changements de `Documents\MathLibrary`.
+- Redéploiement depuis le PC :
+
+```powershell
+railway up --detach --service mathlibrary-web
+```
+
+> Le guide VPS ci-dessous reste une alternative autohébergée ; il n'est pas
+> nécessaire pour le site actuel.
+
+---
+
 Ce guide publie la bibliothèque sur Internet via un **serveur Linux** (VPS),
 avec **HTTPS automatique**, une **administration protégée par mot de passe** et
 une **synchronisation automatique** depuis les dossiers Windows.

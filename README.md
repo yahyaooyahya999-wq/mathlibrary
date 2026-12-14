@@ -9,7 +9,7 @@ Le projet contient deux modes :
 | Mode | Usage | Lancement |
 |---|---|---|
 | **Local / LAN** | Consultation sur le PC ou le réseau domestique (iPad, téléphone) | `Start.bat` |
-| **Public (cloud)** | Site accessible par tous, avec HTTPS, administration protégée et synchronisation automatique depuis le PC | voir [`DEPLOY.md`](DEPLOY.md) |
+| **Public (cloud)** | Site accessible par tous, avec HTTPS, administration protégée et synchronisation automatique depuis le PC | https://mathlibrary-web-production.up.railway.app — voir [`DEPLOY.md`](DEPLOY.md) |
 
 ## Fonctionnement
 
