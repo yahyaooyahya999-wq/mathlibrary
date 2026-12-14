@@ -1,8 +1,10 @@
 """Walk the local MathLibrary folders and compute content fingerprints.
 
-Only PDFs that respect ``Matière / Catégorie / Chapitre / fichier.pdf`` are
-eligible for publication; anything else is reported as "non classé" and never
-uploaded. Hashing is cached by (size, mtime) so repeated scans are cheap.
+PDFs and Word files following ``Matière / Catégorie / Chapitre / fichier.*``
+are eligible for publication. A .docx is published as the generated
+``fichier.pdf``; its Word hash is used by the server to detect changes.
+Anything else is reported as "non classé" and never uploaded. Hashing is
+cached by (size, mtime) so repeated scans are cheap.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ class LocalFile:
     category: str = ""
     chapter: str = ""
     filename: str = ""
+    source_rel_path: str = ""
+    is_docx: bool = False
 
 
 @dataclass
@@ -58,7 +62,7 @@ class Scanner:
         self.state = state
         self.max_bytes = max(1, int(max_file_mb)) * 1024 * 1024
 
-    def _iter_pdfs(self):
+    def _iter_files(self):
         if not self.root.is_dir():
             return
         for dirpath, dirnames, filenames in os.walk(self.root):
@@ -69,7 +73,7 @@ class Scanner:
             )
             for name in sorted(filenames):
                 lower = name.lower()
-                if not lower.endswith(".pdf"):
+                if not (lower.endswith(".pdf") or lower.endswith(".docx")):
                     continue
                 if lower in IGNORED_NAMES or name.startswith(TEMP_PREFIXES):
                     continue
@@ -88,30 +92,42 @@ class Scanner:
             return result
 
         seen: set[str] = set()
-        for full in self._iter_pdfs():
+        candidates = list(self._iter_files())
+        docx_targets = {
+            f[:-5] + ".pdf"
+            for f in (p.relative_to(self.root).as_posix() for p in candidates)
+            if f.lower().endswith(".docx")
+        }
+
+        for full in candidates:
             try:
-                rel_path = full.relative_to(self.root).as_posix()
+                source_rel = full.relative_to(self.root).as_posix()
             except ValueError:
+                continue
+            is_docx = source_rel.lower().endswith(".docx")
+            rel_path = source_rel[:-5] + ".pdf" if is_docx else source_rel
+            # When both versions exist, the Word file is the master source.
+            if not is_docx and source_rel in docx_targets:
                 continue
             seen.add(rel_path)
             result.present.add(rel_path)
 
             location = parse_rel_path(rel_path)
             if not location:
-                result.unclassified.append(rel_path)
+                result.unclassified.append(source_rel)
                 continue
 
             try:
                 stat = full.stat()
             except OSError as exc:
-                result.errors.append(f"{rel_path} : {exc}")
+                result.errors.append(f"{source_rel} : {exc}")
                 continue
 
             if stat.st_size > self.max_bytes:
-                result.oversized.append(rel_path)
+                result.oversized.append(source_rel)
                 continue
             if stat.st_size <= 0:
-                result.errors.append(f"{rel_path} : fichier vide")
+                result.errors.append(f"{source_rel} : fichier vide")
                 continue
             if not compute_hashes:
                 continue
@@ -125,11 +141,11 @@ class Scanner:
                     # File changed while hashing: retry on the next scan.
                     after = full.stat()
                     if after.st_size != stat.st_size or abs(after.st_mtime - stat.st_mtime) > 0.000001:
-                        result.errors.append(f"{rel_path} : modifié pendant la lecture, reporté")
+                        result.errors.append(f"{source_rel} : modifié pendant la lecture, reporté")
                         continue
                     self.state.set_file(rel_path, stat.st_size, stat.st_mtime, sha)
                 except OSError as exc:
-                    result.errors.append(f"{rel_path} : {exc}")
+                    result.errors.append(f"{source_rel} : {exc}")
                     continue
 
             result.files[rel_path] = LocalFile(
@@ -142,6 +158,8 @@ class Scanner:
                 category=location["category"],
                 chapter=location["chapter"],
                 filename=location["filename"],
+                source_rel_path=source_rel,
+                is_docx=is_docx,
             )
 
         # Forget cache entries for files that no longer exist.

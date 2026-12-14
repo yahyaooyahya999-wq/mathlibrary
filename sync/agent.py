@@ -1,10 +1,10 @@
 """Reconciliation engine: local Windows folders -> public website.
 
 Semantics:
-- new PDF            -> publish
-- changed PDF        -> replace (document id kept, public link stays valid)
-- renamed/moved PDF  -> publish with ``move_from`` (id kept, no duplicate)
-- deleted PDF        -> delete from the public site
+- new PDF/DOCX       -> publish (DOCX is converted to PDF on the server)
+- changed file       -> replace (document id kept, public link stays valid)
+- renamed/moved file -> publish with ``move_from`` (id kept, no duplicate)
+- deleted file       -> delete from the public site
 - failures           -> persisted queue with exponential backoff, retried later
 - safety             -> refuse a mass deletion if the local library looks
                         empty/broken unless ``allow_mass_delete`` is enabled
@@ -154,7 +154,9 @@ class SyncAgent:
     def _sync_uploads(self, local: ScanResult, server: dict[str, dict], summary: SyncSummary) -> set[str]:
         server_by_sha: dict[str, list[str]] = {}
         for rel, item in server.items():
-            sha = str(item.get("sha256") or "")
+            # For DOCX-generated lessons the manifest carries the Word hash;
+            # the PDF hash alone cannot identify a changed source file.
+            sha = str(item.get("source_sha256") or item.get("sha256") or "")
             if sha:
                 server_by_sha.setdefault(sha, []).append(rel)
         for rels in server_by_sha.values():
@@ -166,7 +168,10 @@ class SyncAgent:
         for rel in sorted(local.files):
             lf = local.files[rel]
             current = server.get(rel)
-            if current is not None and str(current.get("sha256") or "") == lf.sha256:
+            current_sha = str(
+                (current or {}).get("source_sha256") or (current or {}).get("sha256") or ""
+            )
+            if current is not None and current_sha == lf.sha256:
                 summary.unchanged += 1
                 self.state.clear_pending(f"up:{rel}")
                 continue
@@ -203,13 +208,22 @@ class SyncAgent:
                 continue
 
             try:
-                response = self.client.publish(
-                    lf.path,
-                    rel_path=rel,
-                    sha256=lf.sha256,
-                    mtime=lf.mtime,
-                    move_from=move_from,
-                )
+                if lf.is_docx:
+                    response = self.client.publish_docx(
+                        lf.path,
+                        rel_path=lf.source_rel_path,
+                        sha256=lf.sha256,
+                        mtime=lf.mtime,
+                        move_from=move_from,
+                    )
+                else:
+                    response = self.client.publish(
+                        lf.path,
+                        rel_path=rel,
+                        sha256=lf.sha256,
+                        mtime=lf.mtime,
+                        move_from=move_from,
+                    )
             except SyncError as exc:
                 summary.failed += 1
                 summary.errors.append(f"{rel} : {exc}")
@@ -228,6 +242,8 @@ class SyncAgent:
                 summary.updated += 1
             elif action == "unchanged":
                 summary.unchanged += 1
+            elif action == "queued":
+                summary.created += 1
             else:
                 summary.created += 1
 
@@ -240,8 +256,11 @@ class SyncAgent:
                 self.log.info("Déplacé : %s -> %s", move_from, rel)
             elif action == "updated":
                 self.log.info("Mis à jour : %s", rel)
+            elif action == "queued":
+                self.log.info("Conversion DOCX lancée : %s", rel)
             else:
-                self.log.info("Publié : %s", rel)
+                suffix = " (DOCX)" if lf.is_docx else ""
+                self.log.info("Publié : %s%s", rel, suffix)
 
         return protected_old
 

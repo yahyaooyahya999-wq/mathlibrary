@@ -159,6 +159,40 @@ class SyncClient:
 
         return send()
 
+    def publish_docx(
+        self,
+        path: Path,
+        *,
+        rel_path: str,
+        sha256: str,
+        mtime: float,
+        move_from: Optional[str] = None,
+    ) -> dict:
+        """Send a Word master; the server converts and publishes the PDF."""
+        meta = {
+            "rel_path": rel_path,
+            "sha256": sha256,
+            "mtime": float(mtime),
+        }
+        if move_from:
+            meta["move_from"] = move_from
+
+        with open(path, "rb") as handle:
+            return self._request(
+                "POST",
+                "/api/sync/docx",
+                data={"meta": json.dumps(meta, ensure_ascii=False)},
+                files={
+                    "file": (
+                        path.name,
+                        handle,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
+                timeout=self.upload_timeout,
+                expected=(200,),
+            )
+
     def delete(self, *, rel_paths=(), shas=()) -> dict:
         body = {"rel_paths": list(rel_paths), "sha256": list(shas)}
         return self._request("POST", "/api/sync/delete", json_body=body, expected=(200,))

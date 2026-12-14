@@ -7,11 +7,13 @@ keeps its document id (so public links stay stable).
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import func, select
@@ -19,7 +21,8 @@ from sqlalchemy import func, select
 from shared.curriculum import parse_rel_path, title_from_filename
 
 from .auth import sync_required
-from .db import Document, add_log, get_db, iso, set_setting, utcnow
+from .db import Document, add_log, get_db, get_setting, iso, set_setting, utcnow
+from .docx_store import DocxError, active_job_for, source_map, start_conversion
 
 sync_bp = Blueprint("sync", __name__)
 
@@ -48,11 +51,13 @@ def sync_health():
 @sync_required
 def manifest():
     session = get_db()
+    sources = source_map()
     docs = session.execute(select(Document).order_by(Document.rel_path)).scalars().all()
     items = [
         {
             "id": d.id,
             "sha256": d.sha256,
+            "source_sha256": sources.get(d.rel_path, ""),
             "rel_path": d.rel_path,
             "subject": d.subject,
             "category": d.category,
@@ -233,6 +238,134 @@ def publish():
             pass
 
     return jsonify(ok=True, id=doc_id, action=action, sha256=actual_sha, size=total)
+
+
+@sync_bp.post("/api/sync/docx")
+@sync_required
+def publish_docx():
+    """Accept a Word master from the local library and convert it on the server.
+
+    The Windows agent treats a .docx exactly like a .pdf in the folder tree;
+    only the published target is the generated .pdf. The DOCX hash is kept in
+    the manifest as ``source_sha256`` so repeated scans stay idempotent.
+    """
+    settings = current_app.extensions["settings"]
+    storage = current_app.extensions["storage"]
+
+    raw_meta = request.form.get("meta")
+    if not raw_meta:
+        return _bad("Métadonnées manquantes.")
+    try:
+        meta = json.loads(raw_meta)
+        if not isinstance(meta, dict):
+            raise ValueError()
+    except (ValueError, TypeError):
+        return _bad("Métadonnées invalides.")
+
+    rel_path = _clean_text(meta.get("rel_path"), 1200)
+    if not rel_path.lower().endswith(".docx"):
+        return _bad("Chemin DOCX invalide.")
+    pdf_rel_path = rel_path[:-5] + ".pdf"
+    location = parse_rel_path(pdf_rel_path)
+    if not location:
+        return _bad("Chemin invalide : utilisez Matière/Catégorie/Chapitre/fichier.docx.")
+
+    declared_sha = str(meta.get("sha256") or "").strip().lower()
+    if not _SHA_RE.match(declared_sha):
+        return _bad("Empreinte SHA-256 invalide.")
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return _bad("Fichier DOCX manquant.")
+
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    buffer = io.BytesIO()
+    digest = hashlib.sha256()
+    total = 0
+    head = b""
+    try:
+        while True:
+            chunk = upload.stream.read(256 * 1024)
+            if not chunk:
+                break
+            if len(head) < 1024:
+                head += chunk[: 1024 - len(head)]
+            total += len(chunk)
+            if total > max_bytes:
+                return _bad(f"Fichier trop volumineux (max {settings.max_upload_mb} Mo).", 413)
+            digest.update(chunk)
+            buffer.write(chunk)
+    except Exception as exc:
+        return _bad(f"Échec de lecture du fichier : {exc}", 500)
+
+    if total <= 0:
+        return _bad("Le fichier DOCX est vide.")
+    if head.lstrip(b"\xef\xbb\xbf \t\r\n")[:2] != b"PK":
+        return _bad("Le fichier n'est pas un DOCX valide.")
+    actual_sha = digest.hexdigest()
+    if actual_sha != declared_sha:
+        return _bad("L'empreinte du fichier ne correspond pas aux métadonnées.", 422)
+
+    session = get_db()
+    existing = session.execute(
+        select(Document).where(Document.rel_path == pdf_rel_path)
+    ).scalar_one_or_none()
+    sources = source_map()
+    if existing is not None and sources.get(pdf_rel_path) == actual_sha:
+        return jsonify(
+            ok=True, id=existing.id, action="unchanged", job_id=None,
+            sha256=actual_sha, rel_path=pdf_rel_path,
+        )
+
+    job = active_job_for(actual_sha, pdf_rel_path)
+    if job and job.get("state") in ("queued", "running"):
+        return jsonify(
+            ok=True, id=(existing.id if existing else None), action="queued",
+            job_id=job.get("id"), sha256=actual_sha, rel_path=pdf_rel_path,
+        )
+    if job and job.get("state") == "done" and existing is not None:
+        return jsonify(
+            ok=True, id=existing.id, action="unchanged", job_id=job.get("id"),
+            sha256=actual_sha, rel_path=pdf_rel_path,
+        )
+
+    doc_id = existing.id if existing is not None else None
+    move_from = _clean_text(meta.get("move_from"), 1200) or None
+    if move_from and move_from.lower().endswith(".pdf"):
+        old = session.execute(
+            select(Document).where(Document.rel_path == move_from)
+        ).scalar_one_or_none()
+        if old is not None and sources.get(move_from) == actual_sha:
+            doc_id = old.id
+            action = "moved"
+        else:
+            move_from = None
+
+    pdf_filename = location["filename"]
+    title = _clean_text(meta.get("title"), 300, title_from_filename(pdf_filename))
+    try:
+        job_id = start_conversion(
+            io.BytesIO(buffer.getvalue()),
+            Path(rel_path).name,
+            title,
+            location["subject"],
+            location["category"],
+            location["chapter"],
+            pdf_rel_path,
+            doc_id,
+            storage,
+            pdf_filename=pdf_filename,
+        )
+    except DocxError as exc:
+        return _bad(str(exc), 500)
+
+    return jsonify(
+        ok=True,
+        id=doc_id,
+        action=action if move_from else ("updated" if existing is not None else "created"),
+        job_id=job_id,
+        sha256=actual_sha,
+        rel_path=pdf_rel_path,
+    )
 
 
 @sync_bp.post("/api/sync/delete")

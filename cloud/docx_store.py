@@ -25,6 +25,7 @@ from .docx_pdf import ConversionError, convert_docx_stream
 
 DOCX_KEY_PREFIX = "docx/"
 JOBS_KEY = "docx_jobs"
+SOURCES_KEY = "docx_sources"
 ACTIVE_STATES = ("queued", "running")
 
 
@@ -77,6 +78,44 @@ def _load_jobs(session) -> dict:
 
 def _save_jobs(session, jobs: dict) -> None:
     set_setting(session, JOBS_KEY, json.dumps(jobs, ensure_ascii=False))
+
+
+def _load_sources(session) -> dict:
+    """Map published PDF rel_path -> SHA-256 of its DOCX master.
+
+    This lets the Windows sync agent recognise a lesson generated from a local
+    Word file as unchanged (the PDF hash differs from the DOCX hash).
+    """
+    raw = get_setting(session, SOURCES_KEY, "")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _save_sources(session, sources: dict) -> None:
+    set_setting(session, SOURCES_KEY, json.dumps(sources, ensure_ascii=False))
+
+
+def source_map() -> dict[str, str]:
+    with session_scope() as session:
+        return {str(k): str(v) for k, v in _load_sources(session).items()}
+
+
+def active_job_for(source_sha: str, rel_path: str) -> dict | None:
+    """Return the queued/running/done job for this master and target path."""
+    with session_scope() as session:
+        for job in _load_jobs(session).values():
+            if (
+                job.get("docx_sha256") == source_sha
+                and job.get("rel_path") == rel_path
+                and job.get("state") in ("queued", "running", "done")
+            ):
+                return _public_job(job)
+    return None
 
 
 def _public_job(job: dict) -> dict:
@@ -312,6 +351,10 @@ def _worker(job_id: str, storage) -> None:
             # The version hash is part of every file URL and ETag: no stale
             # browser/proxy cache can show an older lesson after an update.
             set_setting(session, "last_publish_at", iso(now))
+            sources = _load_sources(session)
+            if job.get("rel_path") and job.get("docx_sha256"):
+                sources[job["rel_path"]] = job["docx_sha256"]
+                _save_sources(session, sources)
             add_log(
                 session,
                 "info",
