@@ -1,9 +1,5 @@
 ﻿{
   "$schema": "https://railway.com/railway.schema.json",
-  "build": {
-    "builder": "DOCKERFILE",
-    "dockerfilePath": "Dockerfile"
-  },
   "deploy": {
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 300,
@@ -11,4 +7,3 @@
     "restartPolicyMaxRetries": 10
   }
 }
-
