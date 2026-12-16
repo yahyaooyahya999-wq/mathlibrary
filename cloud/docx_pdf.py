@@ -1,19 +1,23 @@
 """Convert DOCX lesson files into PDFs on the server.
 
 The DOCX remains the master source: every upload is stored permanently and the
-PDF is regenerated from its latest bytes. The renderer deliberately uses only
-Python dependencies that install on ordinary free cloud hosts (no LibreOffice
-system package): python-docx reads the document and ReportLab writes the PDF.
+PDF is regenerated from its latest bytes.
 
-Layout intentionally preserves lesson content (headings, paragraphs, lists,
-tables and embedded images) with basic bold styling and correct Arabic shaping
-and direction, rather than trying to reproduce Word's pixel layout.
+Primary renderer: LibreOffice headless (``soffice``). It preserves the original
+Word layout, colours, boxes/shapes, symbols and images as faithfully as
+possible. This is the renderer used by the deployed Docker image.
+
+Fallback renderer (when LibreOffice is not installed, e.g. a minimal local dev
+machine): pure-Python python-docx + ReportLab. It keeps the lesson readable but
+cannot reproduce complex Word shapes/layout.
 """
 from __future__ import annotations
 
 import io
 import logging
 import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import BinaryIO
@@ -37,6 +41,75 @@ class ConversionError(RuntimeError):
     """Raised with a message safe to show in the admin dashboard."""
 
 
+def _soffice_binary() -> str | None:
+    for name in ("soffice", "libreoffice"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for candidate in (
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def _convert_via_libreoffice(docx_path: Path) -> bytes:
+    soffice = _soffice_binary()
+    if not soffice:
+        raise FileNotFoundError("LibreOffice (soffice) introuvable")
+    out_dir = Path(tempfile.mkdtemp(prefix="docx-pdf-out-"))
+    profile_dir = Path(tempfile.mkdtemp(prefix="lo-profile-"))
+    # LibreOffice expects a file URI for -env:UserInstallation.
+    profile_uri = profile_dir.resolve().as_uri()
+    cmd = [
+        soffice,
+        "--headless",
+        "--nologo",
+        "--nofirststartwizard",
+        "--norestore",
+        f"-env:UserInstallation={profile_uri}",
+        "--convert-to",
+        "pdf",
+        "--outdir",
+        str(out_dir),
+        str(docx_path),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ConversionError(
+            "La conversion DOCX a dépassé le délai (fichier trop lourd ou complexe)."
+        ) from exc
+    except Exception as exc:
+        raise ConversionError(f"Impossible de lancer LibreOffice : {exc}") from exc
+
+    pdf_path = out_dir / (docx_path.stem + ".pdf")
+    if proc.returncode != 0 or not pdf_path.is_file():
+        detail = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
+        detail = detail[-500:] if detail else "aucun détail"
+        raise ConversionError(f"LibreOffice n'a pas généré le PDF : {detail}")
+    data = pdf_path.read_bytes()
+    if not data.startswith(b"%PDF-"):
+        raise ConversionError("LibreOffice a produit un fichier PDF invalide.")
+    # Clean temp dirs best-effort.
+    for p in (pdf_path,):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    for d in (out_dir, profile_dir):
+        shutil.rmtree(d, ignore_errors=True)
+    return data
+
+
 def _register_fonts() -> tuple[str, str]:
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -53,9 +126,10 @@ def _register_fonts() -> tuple[str, str]:
             raise ConversionError(
                 "Aucune police Unicode disponible sur le serveur pour générer le PDF."
             ) from exc
-    if regular not in pdfmetrics.getRegisteredFontNames():
+    names = set(pdfmetrics.getRegisteredFontNames())
+    if "LessonRegular" not in names:
         pdfmetrics.registerFont(TTFont("LessonRegular", regular))
-    if bold and bold not in pdfmetrics.getRegisteredFontNames():
+    if bold and "LessonBold" not in names:
         pdfmetrics.registerFont(TTFont("LessonBold", bold))
     return "LessonRegular", "LessonBold" if bold else "LessonRegular"
 
@@ -119,7 +193,7 @@ def _image_streams(document):
     try:
         from docx.image.exceptions import UnrecognizedImageError
     except ImportError:  # pragma: no cover - older python-docx
-        UnrecognizedImageError = ValueError
+        UnrecognizedImageError = Exception
     for part in document.part.related_parts.values():
         if getattr(part, "content_type", "").startswith("image/"):
             try:
@@ -129,11 +203,8 @@ def _image_streams(document):
                 continue
 
 
-def convert_docx_stream(fileobj: BinaryIO, title: str = "") -> bytes:
-    """Read a DOCX stream and return the generated PDF bytes.
-
-    Raises ConversionError with a human-readable message on invalid input.
-    """
+def _convert_docx_stream_python(fileobj: BinaryIO, title: str = "") -> bytes:
+    """Fallback renderer: python-docx + ReportLab (readable, not pixel-perfect)."""
     try:
         from docx import Document
         from reportlab.lib import colors
@@ -273,6 +344,37 @@ def convert_docx_stream(fileobj: BinaryIO, title: str = "") -> bytes:
     except Exception as exc:
         raise ConversionError(f"Échec de génération du PDF : {exc}") from exc
     return output.getvalue()
+
+
+def convert_docx_stream(fileobj: BinaryIO, title: str = "") -> bytes:
+    """Read a DOCX stream and return the generated PDF bytes.
+
+    Raises ConversionError with a human-readable message on invalid input.
+    """
+    fileobj.seek(0)
+    data = fileobj.read()
+    if not data:
+        raise ConversionError("Le fichier DOCX est vide.")
+
+    # Prefer LibreOffice for fidelity (layout/colours/shapes/symbols).
+    soffice = _soffice_binary()
+    if soffice:
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="docx-source-", suffix=".docx")
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            return _convert_via_libreoffice(Path(tmp_path))
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+    # Fallback for environments without LibreOffice (keeps local dev working).
+    logger.warning("LibreOffice not found; using fallback DOCX->PDF renderer (reduced fidelity)")
+    return _convert_docx_stream_python(io.BytesIO(data), title)
 
 
 def convert_docx_file(path: str | Path, title: str = "") -> bytes:

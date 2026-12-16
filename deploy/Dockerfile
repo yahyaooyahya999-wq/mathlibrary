@@ -8,9 +8,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Unicode fonts used by the DOCX -> PDF renderer (Arabic + Latin text).
+# LibreOffice renders DOCX -> PDF with full fidelity (colors, boxes, symbols).
+# Fonts cover Arabic + Latin lessons.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends \
+        libreoffice-writer-nogui \
+        fonts-dejavu-core \
+        fonts-noto-core \
+        fonts-noto-extra \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
