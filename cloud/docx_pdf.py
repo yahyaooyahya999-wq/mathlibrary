@@ -384,7 +384,10 @@ def _convert_docx_stream_python(fileobj: BinaryIO, title: str = "") -> bytes:
             if tcPr is None:
                 return None
             W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
-            shd = tcPr.find(W + 'shd')
+            shd = None
+            for el in tcPr.iter(W + 'shd'):
+                shd = el
+                break
             if shd is None:
                 return None
             return _hex_rgb(shd.get(W + 'fill'))
