@@ -1,4 +1,4 @@
-"""Convert DOCX lesson files into PDFs on the server.
+﻿"""Convert DOCX lesson files into PDFs on the server.
 
 The DOCX remains the master source: every upload is stored permanently and the
 PDF is regenerated from its latest bytes.
@@ -86,7 +86,7 @@ def _convert_via_libreoffice(docx_path: Path) -> bytes:
         )
     except subprocess.TimeoutExpired as exc:
         raise ConversionError(
-            "La conversion DOCX a dépassé le délai (fichier trop lourd ou complexe)."
+            "La conversion DOCX a dÃ©passÃ© le dÃ©lai (fichier trop lourd ou complexe)."
         ) from exc
     except Exception as exc:
         raise ConversionError(f"Impossible de lancer LibreOffice : {exc}") from exc
@@ -94,8 +94,8 @@ def _convert_via_libreoffice(docx_path: Path) -> bytes:
     pdf_path = out_dir / (docx_path.stem + ".pdf")
     if proc.returncode != 0 or not pdf_path.is_file():
         detail = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
-        detail = detail[-500:] if detail else "aucun détail"
-        raise ConversionError(f"LibreOffice n'a pas généré le PDF : {detail}")
+        detail = detail[-500:] if detail else "aucun dÃ©tail"
+        raise ConversionError(f"LibreOffice n'a pas gÃ©nÃ©rÃ© le PDF : {detail}")
     data = pdf_path.read_bytes()
     if not data.startswith(b"%PDF-"):
         raise ConversionError("LibreOffice a produit un fichier PDF invalide.")
@@ -124,7 +124,7 @@ def _register_fonts() -> tuple[str, str]:
             return "STSong-Light", "STSong-Light"
         except Exception as exc:  # pragma: no cover - platform specific
             raise ConversionError(
-                "Aucune police Unicode disponible sur le serveur pour générer le PDF."
+                "Aucune police Unicode disponible sur le serveur pour gÃ©nÃ©rer le PDF."
             ) from exc
     names = set(pdfmetrics.getRegisteredFontNames())
     if "LessonRegular" not in names:
@@ -323,10 +323,10 @@ def _convert_docx_stream_python(fileobj: BinaryIO, title: str = "") -> bytes:
     except ConversionError:
         raise
     except Exception as exc:
-        raise ConversionError(f"Échec de lecture du contenu DOCX : {exc}") from exc
+        raise ConversionError(f"Ã‰chec de lecture du contenu DOCX : {exc}") from exc
 
     if not story:
-        raise ConversionError("Le document DOCX ne contient aucun texte à convertir.")
+        raise ConversionError("Le document DOCX ne contient aucun texte Ã  convertir.")
 
     # Word XML places drawings inside runs; appending pictures to the story
     # keeps the renderer simple while preserving the lesson's images.
@@ -342,7 +342,7 @@ def _convert_docx_stream_python(fileobj: BinaryIO, title: str = "") -> bytes:
     try:
         doc.build(story)
     except Exception as exc:
-        raise ConversionError(f"Échec de génération du PDF : {exc}") from exc
+        raise ConversionError(f"Ã‰chec de gÃ©nÃ©ration du PDF : {exc}") from exc
     return output.getvalue()
 
 
@@ -364,7 +364,16 @@ def convert_docx_stream(fileobj: BinaryIO, title: str = "") -> bytes:
             fd, tmp_path = tempfile.mkstemp(prefix="docx-source-", suffix=".docx")
             with os.fdopen(fd, "wb") as out:
                 out.write(data)
-            return _convert_via_libreoffice(Path(tmp_path))
+            pdf = _convert_via_libreoffice(Path(tmp_path))
+            logger.info("DOCX converted with LibreOffice (%s bytes)", len(pdf))
+            return pdf
+        except ConversionError:
+            # LibreOffice is installed but failed: surface the real error so the
+            # admin can retry/fix, rather than publishing a degraded PDF.
+            raise
+        except Exception:
+            logger.exception("LibreOffice conversion failed unexpectedly")
+            raise
         finally:
             if tmp_path:
                 try:
@@ -372,7 +381,7 @@ def convert_docx_stream(fileobj: BinaryIO, title: str = "") -> bytes:
                 except OSError:
                     pass
 
-    # Fallback for environments without LibreOffice (keeps local dev working).
+    # Fallback for environments without LibreOffice (local dev only).
     logger.warning("LibreOffice not found; using fallback DOCX->PDF renderer (reduced fidelity)")
     return _convert_docx_stream_python(io.BytesIO(data), title)
 
@@ -399,3 +408,5 @@ def write_temp_docx(fileobj: BinaryIO) -> str:
         except OSError:
             pass
         raise
+
+
