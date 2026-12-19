@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-APP_NAME = "MathLibrary"
+APP_NAME = "EduNex"
 BASE_DIR = Path(__file__).resolve().parent.parent
 CLOUD_DIR = BASE_DIR / "cloud"
 STATIC_DIR = BASE_DIR / "static"

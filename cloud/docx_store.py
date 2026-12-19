@@ -175,6 +175,7 @@ def start_conversion(
     doc_id: int | None,
     storage,
     pdf_filename: str | None = None,
+    level: str = "tronc-commun",
 ) -> str:
     """Store the DOCX master durably, then convert in a background thread.
 
@@ -214,6 +215,7 @@ def start_conversion(
             "category": category,
             "chapter": chapter,
             "rel_path": rel_path,
+            "level": level or "tronc-commun",
             "source_key": source_key,
             "docx_sha256": source_sha,
             "error": "",
@@ -315,6 +317,7 @@ def _worker(job_id: str, storage) -> None:
                 ).scalar_one_or_none()
 
             now = utcnow()
+            level = str(job.get("level") or "tronc-commun")
             if existing is not None:
                 old_key = existing.storage_key
                 for field, value in (
@@ -327,6 +330,7 @@ def _worker(job_id: str, storage) -> None:
                     ("rel_path", job["rel_path"]),
                     ("size", len(pdf_bytes)),
                     ("storage_key", pdf_key),
+                    ("level", level),
                     ("updated_at", now),
                 ):
                     setattr(existing, field, value)
@@ -343,6 +347,7 @@ def _worker(job_id: str, storage) -> None:
                     size=len(pdf_bytes),
                     mtime=now.timestamp(),
                     storage_key=pdf_key,
+                    level=level,
                 )
                 session.add(new_doc)
                 session.flush()

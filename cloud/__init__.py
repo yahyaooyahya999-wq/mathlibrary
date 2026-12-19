@@ -1,1 +1,1 @@
-"""Cloud (public) MathLibrary backend."""
+"""Cloud (public) EduNex backend."""

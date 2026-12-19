@@ -1,4 +1,4 @@
-# Public MathLibrary server dependencies (Linux / Docker)
+# Public EduNex server dependencies (Linux / Docker)
 Flask>=3.0,<4
 SQLAlchemy>=2.0,<3
 gunicorn>=22

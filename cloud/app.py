@@ -1,4 +1,4 @@
-"""Flask application factory for the public MathLibrary website."""
+"""Flask application factory for the public EduNex website."""
 from __future__ import annotations
 
 import os
@@ -26,7 +26,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         message = "Configuration invalide :\n- " + "\n- ".join(problems)
         if settings.is_production:
             raise RuntimeError(message)
-        print("[MathLibrary] " + message)
+        print("[EduNex] " + message)
 
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     app.config.update(

@@ -20,4 +20,11 @@ tests/tmp/
 .pytest_cache/
 tools/git/
 tools/bin/
+tools/cloudflared.exe
 RENDER-SECRETS.txt
+public-url.txt
+Install-Public-AutoStart.bat
+Start-Public.bat
+tools/MathLibrary-Public.vbs
+tools/start-public.ps1
+sync/state.db

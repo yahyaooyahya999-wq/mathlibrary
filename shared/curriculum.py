@@ -13,6 +13,8 @@ SUBJECTS = [
     "Histoire",
     "Français",
     "English",
+    "Sciences Sociales",
+    "Arabe",
 ]
 
 CATEGORIES = ["Cours", "Exercices", "Séries", "Contrôles", "Corrections"]
@@ -49,6 +51,8 @@ INITIAL_CHAPTERS = {
     "Histoire": {c: [] for c in CATEGORIES},
     "Français": {c: [] for c in CATEGORIES},
     "English": {c: [] for c in CATEGORIES},
+    "Sciences Sociales": {c: [] for c in CATEGORIES},
+    "Arabe": {c: [] for c in CATEGORIES},
 }
 
 # Common chapter folders seeded across all Mathematics categories.

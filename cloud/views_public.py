@@ -1,4 +1,4 @@
-"""Read-only public API consumed by the MathLibrary single-page app."""
+"""Read-only public API consumed by the EduNex single-page app."""
 from __future__ import annotations
 
 import json
@@ -9,10 +9,20 @@ from email.utils import format_datetime
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import func, or_, select
 
-from shared.curriculum import CATEGORIES, SUBJECTS, parse_rel_path
+from shared.curriculum import CATEGORIES as SYNC_CATEGORIES, SUBJECTS as SYNC_SUBJECTS
 
-from .db import Document, LogEntry, Setting, get_db, get_setting, iso
-from .helpers import doc_to_dict, parse_range_header
+from .db import Document, get_db, get_setting, iso
+from .helpers import (
+    LEVELS,
+    UI_CATEGORIES,
+    category_label,
+    category_slug,
+    doc_to_dict,
+    normalize_level,
+    parse_range_header,
+    subject_label,
+    subject_slug,
+)
 
 public = Blueprint("public", __name__)
 
@@ -39,25 +49,108 @@ def _last_sync_at(session) -> str | None:
     )
 
 
+def _all_docs(session, *, level=None, category=None, subject=None, q=None, chapter=None):
+    query = select(Document)
+    if level:
+        query = query.where(Document.level == normalize_level(level))
+    if category:
+        # match by stored category name or slug label
+        cslug = category_slug(category)
+        # stored names are curriculum names; match either exact or mapped
+        names = {category, category_label(cslug)}
+        # also include common stored forms
+        inv = {
+            "cours": ["Cours"],
+            "exercices": ["Exercices"],
+            "series": ["Séries", "Séries de révision"],
+            "controles": ["Contrôles"],
+            "corrections": ["Corrections"],
+            "devoirs": ["Devoirs", "Devoirs à la maison"],
+            "diagnostics": ["Tests diagnostiques"],
+            "examens-blancs": ["Examens blancs"],
+        }
+        names.update(inv.get(cslug, []))
+        query = query.where(Document.category.in_(sorted(n for n in names if n)))
+    if subject:
+        sslug = subject_slug(subject)
+        names = {subject}
+        inv = {
+            "mathematiques": ["Mathematics", "Mathématiques"],
+            "physique-chimie": ["Physics-Chemistry", "Physique-Chimie"],
+            "svt": ["SVT"],
+            "informatique": ["Informatique"],
+            "education-islamique": ["Éducation Islamique", "Education Islamique"],
+            "histoire-geographie": ["Histoire", "Histoire-Géographie"],
+            "francais": ["Français", "Francais"],
+            "anglais": ["English", "Anglais"],
+            "philosophie": ["Philosophie"],
+            "sciences-sociales": ["Sciences Sociales", "Sciences sociales", "الاجتماعيات"],
+            "arabe": ["Arabe", "Arabic", "اللغة العربية"],
+        }
+        names.update(inv.get(sslug, []))
+        query = query.where(Document.subject.in_(sorted(n for n in names if n)))
+    if chapter:
+        like = f"%{chapter.lower()}%"
+        query = query.where(func.lower(Document.chapter).like(like))
+    if q:
+        like = f"%{q.lower()}%"
+        query = query.where(
+            or_(
+                func.lower(Document.title).like(like),
+                func.lower(Document.filename).like(like),
+                func.lower(Document.chapter).like(like),
+                func.lower(Document.subject).like(like),
+                func.lower(Document.category).like(like),
+            )
+        )
+    rows = session.execute(
+        query.order_by(Document.updated_at.desc(), Document.id.desc())
+    ).scalars().all()
+    return [doc_to_dict(d) for d in rows]
+
+
+def _chapter_groups(docs):
+    groups = {}
+    for d in docs:
+        key = (d.get("subject_slug") or "autres", d.get("chapter") or "Sans chapitre")
+        g = groups.setdefault(key, {
+            "chapter": d.get("chapter") or "Sans chapitre",
+            "subject": d.get("subject_label") or subject_label(d.get("subject_slug")),
+            "subject_slug": d.get("subject_slug") or "autres",
+            "docs": [],
+        })
+        g["docs"].append(d)
+    return list(groups.values())
+
+
+def _subject_list(counts):
+    items = []
+    for slug, count in counts.items():
+        if count:
+            items.append({"slug": slug, "label": subject_label(slug), "count": count})
+    items.sort(key=lambda x: (-x["count"], x["label"].lower()))
+    return items
+
+
 def _stats_payload() -> dict:
     session = get_db()
-    total = session.scalar(select(func.count(Document.id))) or 0
-    chapters = session.scalar(select(func.count(func.distinct(Document.subject + "|" + Document.chapter)))) or 0
-    rows = session.execute(select(Document.subject, func.count(Document.id)).group_by(Document.subject)).all()
-    counts = {s: 0 for s in SUBJECTS}
-    for subject, count in rows:
-        counts[subject] = int(count)
-    recent = session.execute(
-        select(Document).order_by(Document.created_at.desc(), Document.id.desc()).limit(12)
-    ).scalars().all()
+    docs = _all_docs(session)
+    chapters = {(d["level"], d.get("subject_slug"), d.get("chapter")) for d in docs}
+    subjects = {d.get("subject_slug") for d in docs if d.get("subject_slug")}
+    counts = {s: 0 for s in SYNC_SUBJECTS}
+    for d in docs:
+        # keep legacy shape too
+        name = d.get("subject")
+        if name in counts:
+            counts[name] += 1
     return {
         "app_name": current_app.extensions["settings"].app_name,
         "mode": "cloud",
         "public_url": current_app.extensions["settings"].public_url,
-        "total_documents": int(total),
-        "total_chapters": int(chapters),
+        "total_documents": len(docs),
+        "total_chapters": len(chapters),
         "subjects": counts,
-        "recent": [doc_to_dict(d) for d in recent],
+        "recent": docs[:12],
         "last_scan_at": _last_sync_at(session),
         "unclassified_count": 0,
         "library_root": None,
@@ -77,8 +170,9 @@ def config():
         ok=True,
         app_name=settings.app_name,
         mode="cloud",
-        subjects=SUBJECTS,
-        categories=CATEGORIES,
+        subjects=SYNC_SUBJECTS,
+        categories=SYNC_CATEGORIES,
+        levels=LEVELS,
         library_root=None,
         public_url=settings.public_url,
         max_upload_mb=settings.max_upload_mb,
@@ -86,9 +180,130 @@ def config():
     )
 
 
+@public.get("/api/home")
+def home():
+    session = get_db()
+    docs = _all_docs(session)
+    counts = {}
+    subjects = {}
+    for d in docs:
+        counts[d["level"]] = counts.get(d["level"], 0) + 1
+        slug = d.get("subject_slug") or "autres"
+        entry = subjects.setdefault(slug, {"count": 0, "levels": {}})
+        entry["count"] += 1
+        entry["levels"][d["level"]] = entry["levels"].get(d["level"], 0) + 1
+    chapters = {(d["level"], d.get("subject_slug"), d.get("chapter")) for d in docs}
+    subject_list = []
+    known = {s["slug"] for s in LEVELS}  # not used, build from labels
+    # stable order by known subjects
+    ordered_slugs = [
+        "mathematiques", "physique-chimie", "svt", "informatique",
+        "education-islamique", "histoire-geographie", "francais", "anglais",
+        "philosophie", "sciences-sociales", "arabe",
+    ]
+    for slug in ordered_slugs:
+        e = subjects.get(slug) or {"count": 0, "levels": {}}
+        subject_list.append({
+            "slug": slug, "label": subject_label(slug),
+            "count": e["count"], "levels": e["levels"],
+        })
+    for slug, e in sorted(subjects.items()):
+        if slug not in ordered_slugs:
+            subject_list.append({
+                "slug": slug, "label": subject_label(slug),
+                "count": e["count"], "levels": e["levels"],
+            })
+    return jsonify(
+        ok=True,
+        stats={
+            "documents": len(docs),
+            "chapters": len(chapters),
+            "subjects": len(subjects),
+            "levels": len(counts),
+        },
+        levels=[dict(lv, count=counts.get(lv["slug"], 0)) for lv in LEVELS],
+        subjects=subject_list,
+        recent=docs[:8],
+    )
+
+
 @public.get("/api/stats")
 def stats():
     return jsonify(ok=True, **_stats_payload())
+
+
+@public.get("/api/level/<path:level>")
+def level_detail(level: str):
+    session = get_db()
+    level = normalize_level(urllib.parse.unquote(level))
+    docs = _all_docs(session, level=level)
+    cats = {}
+    sub_counts = {}
+    for d in docs:
+        cats[d["category_slug"]] = cats.get(d["category_slug"], 0) + 1
+        slug = d.get("subject_slug") or "autres"
+        sub_counts[slug] = sub_counts.get(slug, 0) + 1
+    return jsonify(
+        ok=True,
+        level=level,
+        total=len(docs),
+        categories=[dict(c, count=cats.get(c["slug"], 0)) for c in UI_CATEGORIES],
+        subjects=_subject_list(sub_counts),
+        chapters=_chapter_groups(docs),
+        recent=docs[:6],
+    )
+
+
+@public.get("/api/category/<path:level>/<path:cat>")
+def category_detail(level: str, cat: str):
+    session = get_db()
+    level = normalize_level(urllib.parse.unquote(level))
+    cat = category_slug(urllib.parse.unquote(cat))
+    docs = _all_docs(session, level=level, category=cat)
+    sub_counts = {}
+    for d in docs:
+        slug = d.get("subject_slug") or "autres"
+        sub_counts[slug] = sub_counts.get(slug, 0) + 1
+    return jsonify(
+        ok=True,
+        level=level,
+        category=cat,
+        total=len(docs),
+        subjects=_subject_list(sub_counts),
+        chapters=_chapter_groups(docs),
+    )
+
+
+@public.get("/api/matiere/<path:level>/<path:subject>")
+@public.get("/api/matiere/<path:level>/<path:subject>/<path:cat>")
+def matiere_detail(level: str, subject: str, cat: str = ""):
+    session = get_db()
+    level = normalize_level(urllib.parse.unquote(level))
+    subject = subject_slug(urllib.parse.unquote(subject))
+    cat = category_slug(urllib.parse.unquote(cat)) if cat else ""
+    docs = _all_docs(session, level=level, subject=subject)
+    counts = {}
+    for d in docs:
+        counts[d["category_slug"]] = counts.get(d["category_slug"], 0) + 1
+    # subjects present at this level (for chips)
+    level_docs = _all_docs(session, level=level)
+    level_subjects = {}
+    for d in level_docs:
+        slug = d.get("subject_slug") or "autres"
+        level_subjects[slug] = level_subjects.get(slug, 0) + 1
+    shown = [d for d in docs if not cat or d["category_slug"] == cat]
+    return jsonify(
+        ok=True,
+        level=level,
+        subject=subject,
+        subject_label=subject_label(subject),
+        category=cat,
+        total=len(shown),
+        categories=[dict(c, count=counts.get(c["slug"], 0)) for c in UI_CATEGORIES],
+        subjects=_subject_list(level_subjects),
+        chapters=_chapter_groups(shown),
+        recent=docs[:6],
+    )
 
 
 @public.get("/api/recent")
@@ -105,117 +320,37 @@ def recent():
     return jsonify(ok=True, items=[doc_to_dict(d) for d in rows])
 
 
-def _category_counts(session, subject: str) -> dict:
-    rows = session.execute(
-        select(Document.category, func.count(Document.id))
-        .where(Document.subject == subject)
-        .group_by(Document.category)
-    ).all()
-    out = {c: 0 for c in CATEGORIES}
-    for category, count in rows:
-        out[category] = int(count)
-    return out
-
-
-def _chapter_counts(session, subject: str) -> list[dict]:
-    rows = session.execute(
-        select(Document.chapter, Document.category, func.count(Document.id))
-        .where(Document.subject == subject)
-        .group_by(Document.chapter, Document.category)
-    ).all()
-    grouped: dict[str, dict[str, int]] = {}
-    for chapter, category, count in rows:
-        grouped.setdefault(chapter, {})[category] = int(count)
-    return [
-        {"name": name, "counts": grouped[name]}
-        for name in sorted(grouped, key=lambda s: s.lower())
-    ]
-
-
-@public.get("/api/subjects")
-def subjects():
-    session = get_db()
-    items = []
-    for subject in SUBJECTS:
-        counts = _category_counts(session, subject)
-        items.append(
-            {
-                "name": subject,
-                "counts": counts,
-                "total": sum(counts.values()),
-                "chapters": [c["name"] for c in _chapter_counts(session, subject)],
-            }
-        )
-    return jsonify(ok=True, items=items)
-
-
+# Legacy endpoint kept for old clients
 @public.get("/api/subject/<path:name>")
 def subject_detail(name: str):
-    if name not in SUBJECTS:
-        return jsonify(ok=False, error="Matière inconnue."), 404
+    if name not in SYNC_SUBJECTS:
+        return jsonify(ok=False, error="Mati?re inconnue."), 404
     session = get_db()
-    counts = _category_counts(session, name)
+    docs = _all_docs(session, subject=name)
+    counts = {}
+    for d in docs:
+        counts[d["category_slug"]] = counts.get(d["category_slug"], 0) + 1
     return jsonify(
         ok=True,
         subject=name,
-        categories=CATEGORIES,
-        category_counts=counts,
-        chapters=_chapter_counts(session, name),
-        total=sum(counts.values()),
+        categories=SYNC_CATEGORIES,
+        category_counts={k: counts.get(category_slug(k), 0) for k in SYNC_CATEGORIES},
+        chapters=_chapter_groups(docs),
+        total=len(docs),
     )
-
-
-def _docs_query(session, subject=None, category=None, chapter=None, q=None, limit=1000):
-    query = select(Document)
-    if subject:
-        query = query.where(Document.subject == subject)
-    if category:
-        query = query.where(Document.category == category)
-    if chapter:
-        query = query.where(Document.chapter == chapter)
-    if q:
-        like = f"%{q.lower()}%"
-        query = query.where(
-            or_(
-                func.lower(Document.title).like(like),
-                func.lower(Document.filename).like(like),
-                func.lower(Document.chapter).like(like),
-                func.lower(Document.subject).like(like),
-                func.lower(Document.category).like(like),
-            )
-        )
-    query = (
-        query.order_by(
-            Document.subject,
-            Document.category,
-            Document.chapter,
-            func.lower(Document.title),
-            func.lower(Document.filename),
-        )
-        .limit(limit)
-    )
-    return session.execute(query).scalars().all()
 
 
 @public.get("/api/chapter")
 def chapter():
     subject = request.args.get("subject", "")
     chapter_name = request.args.get("chapter", "")
-    if subject not in SUBJECTS or not chapter_name:
-        return jsonify(ok=False, error="subject et chapter sont requis."), 400
     session = get_db()
-    docs = _docs_query(session, subject=subject, chapter=chapter_name)
-    grouped = {c: [] for c in CATEGORIES}
+    docs = _all_docs(session, subject=subject or None, chapter=chapter_name or None)
+    grouped = {c: [] for c in SYNC_CATEGORIES}
     for doc in docs:
-        grouped.setdefault(doc.category, []).append(doc_to_dict(doc))
-    return jsonify(
-        ok=True,
-        subject=subject,
-        chapter=chapter_name,
-        categories=CATEGORIES,
-        grouped=grouped,
-        total=len(docs),
-    )
+        # group by stored category name
+        grouped.setdefault(doc.get("category"), []).append(doc)
+    return jsonify(ok=True, subject=subject, chapter=chapter_name, categories=SYNC_CATEGORIES, grouped=grouped, total=len(docs))
 
 
 @public.get("/api/documents")
@@ -223,10 +358,11 @@ def documents():
     subject = request.args.get("subject") or None
     category = request.args.get("category") or None
     chapter_name = request.args.get("chapter") or None
+    level = request.args.get("level") or None
     q = (request.args.get("q") or "").strip() or None
     session = get_db()
-    docs = _docs_query(session, subject, category, chapter_name, q)
-    return jsonify(ok=True, items=[doc_to_dict(d) for d in docs])
+    docs = _all_docs(session, level=level, subject=subject, category=category, chapter=chapter_name, q=q)
+    return jsonify(ok=True, items=docs)
 
 
 @public.get("/api/search")
@@ -235,22 +371,17 @@ def search():
     if not q:
         return jsonify(ok=True, items=[], chapters=[], subjects=[])
     session = get_db()
-    docs = _docs_query(session, q=q, limit=50)
+    docs = _all_docs(session, q=q)[:50]
     ql = q.lower()
     chapter_rows = session.execute(select(Document.subject, Document.chapter).distinct()).all()
     chapters = [
-        {"subject": subject, "chapter": chapter_name}
-        for subject, chapter_name in chapter_rows
-        if ql in chapter_name.lower() or ql in subject.lower()
+        {"subject": s, "chapter": c}
+        for s, c in chapter_rows
+        if c and (ql in c.lower() or ql in (s or "").lower())
     ]
-    chapters.sort(key=lambda c: (c["subject"].lower(), c["chapter"].lower()))
-    matched_subjects = [{"subject": s} for s in SUBJECTS if ql in s.lower()]
-    return jsonify(
-        ok=True,
-        items=[doc_to_dict(d) for d in docs],
-        chapters=chapters[:20],
-        subjects=matched_subjects,
-    )
+    chapters.sort(key=lambda c: ((c["subject"] or "").lower(), (c["chapter"] or "").lower()))
+    matched_subjects = [{"subject": s} for s in SYNC_SUBJECTS if ql in s.lower()]
+    return jsonify(ok=True, items=docs, chapters=chapters[:20], subjects=matched_subjects)
 
 
 @public.get("/api/network")
@@ -259,43 +390,25 @@ def network():
     return jsonify(ok=True, public_url=settings.public_url, lan_urls=[], hostname="")
 
 
-@public.get("/api/unclassified")
-def unclassified():
-    # The cloud library only contains validated, classified PDFs.
-    return jsonify(ok=True, items=[])
-
-
-@public.get("/api/doc/<int:doc_id>")
-def doc_detail(doc_id: int):
-    session = get_db()
-    doc = session.get(Document, doc_id)
-    if not doc:
-        return jsonify(ok=False, error="Document introuvable."), 404
-    return jsonify(ok=True, item=doc_to_dict(doc))
-
-
 def _content_disposition(filename: str, inline: bool) -> str:
-    disposition = "inline" if inline else "attachment"
-    fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in filename)
-    fallback = fallback[:180] or "document.pdf"
-    quoted = urllib.parse.quote(filename, safe="")
-    return f'{disposition}; filename="{fallback}"; filename*=UTF-8\'\'{quoted}'
+    safe_ascii = "".join(ch if 32 <= ord(ch) < 127 and ch not in '\\\"' else "_" for ch in (filename or "document.pdf"))
+    safe_ascii = safe_ascii.strip("._ ") or "document.pdf"
+    quoted = urllib.parse.quote(filename or "document.pdf")
+    kind = "inline" if inline else "attachment"
+    return f"{kind}; filename=\"{safe_ascii}\"; filename*=UTF-8''{quoted}"
 
 
-@public.get("/api/doc/<int:doc_id>/file")
-def doc_file(doc_id: int):
+def _serve_doc_file(doc_id: int):
     session = get_db()
     doc = session.get(Document, doc_id)
     if not doc:
         return jsonify(ok=False, error="Document introuvable."), 404
+
     storage = current_app.extensions["storage"]
     total = storage.size(doc.storage_key)
     if total is None:
-        return jsonify(ok=False, error="Fichier indisponible. Il sera resynchronisé."), 404
+        return jsonify(ok=False, error="Fichier indisponible. Il sera resynchronis?."), 404
 
-    # A replaced DOCX generates a new content hash, so both the ETag and the
-    # versioned URL change. Revalidate on every request to guarantee that no
-    # browser/proxy can keep serving an older lesson from its cache.
     etag = f'"{doc.sha256}"'
     revalidate = "no-cache, max-age=0, must-revalidate"
     updated = doc.updated_at
@@ -315,7 +428,7 @@ def doc_file(doc_id: int):
     common_headers = {
         "Content-Type": "application/pdf",
         "Accept-Ranges": "bytes",
-        "Content-Disposition": _content_disposition(doc.filename or "document.pdf", inline=not download),
+        "Content-Disposition": _content_disposition(doc.filename, inline=not download),
         "ETag": etag,
         "Cache-Control": revalidate,
         "X-Content-Type-Options": "nosniff",
@@ -323,25 +436,45 @@ def doc_file(doc_id: int):
     if last_modified:
         common_headers["Last-Modified"] = last_modified
 
-    if total == 0:
-        return Response(b"", status=200, headers=common_headers)
+    rng = parse_range_header(request.headers.get("Range"), total)
+    if rng == "invalid":
+        return Response(status=416, headers={**common_headers, "Content-Range": f"bytes */{total}"})
+    if rng is None:
+        return Response(storage.open_range(doc.storage_key, 0, total - 1), headers={**common_headers, "Content-Length": str(total)})
 
-    byte_range = parse_range_header(request.headers.get("Range"), total)
-    if byte_range == "invalid":
-        return Response(
-            b"",
-            status=416,
-            headers={**common_headers, "Content-Range": f"bytes */{total}"},
-        )
+    start, end = rng
+    headers = {**common_headers, "Content-Length": str(end - start + 1), "Content-Range": f"bytes {start}-{end}/{total}"}
+    return Response(storage.open_range(doc.storage_key, start, end), status=206, headers=headers)
 
-    if byte_range:
-        start, end = byte_range
-        status = 206
-        common_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-    else:
-        start, end = 0, total - 1
-        status = 200
-    common_headers["Content-Length"] = str(end - start + 1)
 
-    iterator = storage.open_range(doc.storage_key, start, end)
-    return Response(iterator, status=status, headers=common_headers, direct_passthrough=True)
+# New frontend expects /api/doc/<id>/file
+@public.get("/api/doc/<int:doc_id>/file")
+def serve_doc_file(doc_id: int):
+    return _serve_doc_file(doc_id)
+
+# Backward compat
+@public.get("/api/pdf/<int:doc_id>")
+def serve_pdf(doc_id: int):
+    return _serve_doc_file(doc_id)
+
+
+@public.get("/api/doc/<int:doc_id>")
+def document_detail(doc_id: int):
+    session = get_db()
+    doc = session.get(Document, doc_id)
+    if not doc:
+        return jsonify(ok=False, error="Document introuvable."), 404
+    item = doc_to_dict(doc)
+    return jsonify(ok=True, item=item, doc=item, file_url=item["file_url"], download_url=item["download_url"])
+
+
+# Article/image endpoints: the cloud version does not extract article text (no PyMuPDF dependency
+# in the lightweight cloud image), but we return a safe fallback so the frontend can use PDF view.
+@public.get("/api/doc/<int:doc_id>/article")
+def document_article(doc_id: int):
+    session = get_db()
+    doc = session.get(Document, doc_id)
+    if not doc:
+        return jsonify(ok=False, error="Document introuvable."), 404
+    item = doc_to_dict(doc)
+    return jsonify(ok=True, available=False, item=item, doc=item, title=item["title"], blocks=[], toc=[], pages=0, images=0, read_minutes=1)

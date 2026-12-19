@@ -49,6 +49,44 @@ def session_state():
     return jsonify(ok=True, authenticated=is_authenticated())
 
 
+
+@admin_bp.get("/api/admin/state")
+@admin_required
+def admin_state_compat():
+    """Compat endpoint for the local SPA admin page."""
+    session = get_db()
+    jobs = recent_jobs(limit=20)
+    items = []
+    for j in jobs:
+        items.append({
+            "id": j.get("id"),
+            "filename": j.get("filename"),
+            "subject": j.get("subject"),
+            "category": j.get("category"),
+            "chapter": j.get("chapter"),
+            "level": j.get("level") or "tronc-commun",
+            "status": j.get("state") or j.get("status"),
+            "error": j.get("error"),
+            "created_at": j.get("created_at"),
+            "updated_at": j.get("updated_at"),
+            "doc_id": j.get("doc_id"),
+        })
+    return jsonify(ok=True, sync_status="Synchronisation automatique active", jobs=items, docs=session.scalar(select(func.count(Document.id))) or 0)
+
+
+@admin_bp.post("/api/admin/docx/retry")
+@admin_required
+def admin_docx_retry_compat():
+    data = request.get_json(silent=True) or {}
+    job_id = str(data.get("id") or "").strip()
+    if not job_id:
+        return jsonify(ok=False, error="Identifiant de tache invalide."), 400
+    try:
+        retry_conversion(job_id, current_app.extensions["storage"])
+    except DocxError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    return jsonify(ok=True, queued=job_id)
+
 @admin_bp.post("/api/admin/login")
 def login():
     if not same_origin_ok():
@@ -256,6 +294,9 @@ def upload_docx():
     if not title:
         title = (doc.title if doc is not None else "") or title_from_filename(pdf_filename)
 
+    level = str(request.form.get("level") or (getattr(doc, "level", None) if doc is not None else None) or "tronc-commun").strip() or "tronc-commun"
+    if level not in ("tronc-commun", "1ere-bac", "2eme-bac"):
+        level = "tronc-commun"
     try:
         job_id = start_conversion(
             buffer,
@@ -268,6 +309,7 @@ def upload_docx():
             doc.id if doc is not None else None,
             storage,
             pdf_filename=pdf_filename,
+            level=level,
         )
     except DocxError as exc:
         return _docx_bad(str(exc), 500)

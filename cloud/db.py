@@ -1,4 +1,4 @@
-"""Database layer for the public MathLibrary site.
+"""Database layer for the public EduNex site.
 
 Uses SQLAlchemy so the same code runs on SQLite (tests / small setups) and
 PostgreSQL (recommended production database, hosted on the server or a managed
@@ -57,6 +57,7 @@ class Document(Base):
     size: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     mtime: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    level: Mapped[str] = mapped_column(String(40), default="tronc-commun", index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, index=True, nullable=False
@@ -156,9 +157,30 @@ def init_engine(url: str):
     return engine
 
 
+def _ensure_column(conn, table: str, column: str, ddl: str):
+    # lightweight additive migration (SQLite/Postgres)
+    try:
+        if conn.dialect.name == 'sqlite':
+            rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            names = {r[1] for r in rows}
+        else:
+            rows = conn.exec_driver_sql(
+                "SELECT column_name FROM information_schema.columns WHERE table_name=%s",
+                (table,),
+            ).fetchall()
+            names = {r[0] for r in rows}
+        if column not in names:
+            conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+    except Exception:
+        # best-effort; app can still run on fresh DBs
+        pass
+
+
 def init_db(url: str):
     init_engine(url)
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        _ensure_column(conn, 'documents', 'level', "level VARCHAR(40) NOT NULL DEFAULT 'tronc-commun'")
 
 
 def get_db() -> Session:

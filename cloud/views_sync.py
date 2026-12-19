@@ -175,6 +175,9 @@ def publish():
             target = by_rel
             action = "unchanged" if by_rel.sha256 == actual_sha else "updated"
 
+        level = str(meta.get("level") or "tronc-commun").strip() or "tronc-commun"
+        if level not in ("tronc-commun", "1ere-bac", "2eme-bac"):
+            level = "tronc-commun"
         if target is not None:
             conflict = by_rel if (by_rel is not None and by_rel.id != target.id) else None
             if conflict is not None:
@@ -193,6 +196,7 @@ def publish():
             target.size = total
             target.mtime = float(meta.get("mtime") or 0.0)
             target.storage_key = storage_key
+            target.level = level
             target.updated_at = utcnow()
             if not target.title:
                 target.title = title
@@ -208,6 +212,7 @@ def publish():
                 size=total,
                 mtime=float(meta.get("mtime") or 0.0),
                 storage_key=storage_key,
+                level=level,
             )
             session.add(target)
             session.flush()
