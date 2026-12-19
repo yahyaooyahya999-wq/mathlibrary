@@ -11,6 +11,7 @@ mathlibrary.db
 cloud.db
 cloud-data/
 deploy/.env
+deploy/oracle/.env
 sync/sync_config.json
 sync/sync_state.db
 sync/sync_state.lock

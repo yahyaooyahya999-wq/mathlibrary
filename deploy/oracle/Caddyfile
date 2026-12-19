@@ -1,0 +1,28 @@
+# HTTPS automatique (Let's Encrypt) pour le domaine defini dans .env.
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		-Server
+	}
+
+	# Autorise l'envoi de gros PDF depuis l'agent de synchronisation.
+	request_body {
+		max_size 80MB
+	}
+
+	reverse_proxy web:8000 {
+		health_uri /api/health
+		health_interval 30s
+	}
+
+	log {
+		output stderr
+		format console
+	}
+}
