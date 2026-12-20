@@ -1,9 +1,8 @@
 """Walk the local MathLibrary folders and compute content fingerprints.
 
-PDFs and Word files following ``Matière / Catégorie / Chapitre / fichier.*``
-are eligible for publication. A .docx is published as the generated
-``fichier.pdf``; its Word hash is used by the server to detect changes.
-Anything else is reported as "non classé" and never uploaded. Hashing is
+Only PDF files following ``Matière / Catégorie / Chapitre / fichier.pdf``
+are eligible for publication. Word files (.doc/.docx) are ignored and never
+published. Anything else is reported as "non classé" and never uploaded. Hashing is
 cached by (size, mtime) so repeated scans are cheap.
 """
 from __future__ import annotations
@@ -73,7 +72,8 @@ class Scanner:
             )
             for name in sorted(filenames):
                 lower = name.lower()
-                if not (lower.endswith(".pdf") or lower.endswith(".docx")):
+                # Only PDFs are published to the site. Word files are ignored.
+                if not lower.endswith(".pdf"):
                     continue
                 if lower in IGNORED_NAMES or name.startswith(TEMP_PREFIXES):
                     continue
@@ -93,41 +93,31 @@ class Scanner:
 
         seen: set[str] = set()
         candidates = list(self._iter_files())
-        docx_targets = {
-            f[:-5] + ".pdf"
-            for f in (p.relative_to(self.root).as_posix() for p in candidates)
-            if f.lower().endswith(".docx")
-        }
 
         for full in candidates:
             try:
-                source_rel = full.relative_to(self.root).as_posix()
+                rel_path = full.relative_to(self.root).as_posix()
             except ValueError:
-                continue
-            is_docx = source_rel.lower().endswith(".docx")
-            rel_path = source_rel[:-5] + ".pdf" if is_docx else source_rel
-            # When both versions exist, the Word file is the master source.
-            if not is_docx and source_rel in docx_targets:
                 continue
             seen.add(rel_path)
             result.present.add(rel_path)
 
             location = parse_rel_path(rel_path)
             if not location:
-                result.unclassified.append(source_rel)
+                result.unclassified.append(rel_path)
                 continue
 
             try:
                 stat = full.stat()
             except OSError as exc:
-                result.errors.append(f"{source_rel} : {exc}")
+                result.errors.append(f"{rel_path} : {exc}")
                 continue
 
             if stat.st_size > self.max_bytes:
-                result.oversized.append(source_rel)
+                result.oversized.append(rel_path)
                 continue
             if stat.st_size <= 0:
-                result.errors.append(f"{source_rel} : fichier vide")
+                result.errors.append(f"{rel_path} : fichier vide")
                 continue
             if not compute_hashes:
                 continue
@@ -141,11 +131,11 @@ class Scanner:
                     # File changed while hashing: retry on the next scan.
                     after = full.stat()
                     if after.st_size != stat.st_size or abs(after.st_mtime - stat.st_mtime) > 0.000001:
-                        result.errors.append(f"{source_rel} : modifié pendant la lecture, reporté")
+                        result.errors.append(f"{rel_path} : modifié pendant la lecture, reporté")
                         continue
                     self.state.set_file(rel_path, stat.st_size, stat.st_mtime, sha)
                 except OSError as exc:
-                    result.errors.append(f"{source_rel} : {exc}")
+                    result.errors.append(f"{rel_path} : {exc}")
                     continue
 
             result.files[rel_path] = LocalFile(
@@ -158,8 +148,8 @@ class Scanner:
                 category=location["category"],
                 chapter=location["chapter"],
                 filename=location["filename"],
-                source_rel_path=source_rel,
-                is_docx=is_docx,
+                source_rel_path=rel_path,
+                is_docx=False,
             )
 
         # Forget cache entries for files that no longer exist.
