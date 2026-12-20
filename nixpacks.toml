@@ -1,6 +1,3 @@
-[phases.setup]
-nixPkgs = ["python313", "python313Packages.pip"]
-
 [phases.install]
 cmds = ["/opt/venv/bin/pip install -r requirements.txt"]
 
